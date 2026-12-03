@@ -1,5 +1,5 @@
 Name:           keyvisor
-Version:        0.1.2
+Version:        0.1.3
 Release:        1%{?dist}
 Summary:        Command-line TPM-backed SSH agent and key manager
 
@@ -82,6 +82,9 @@ cargo test --locked --offline --workspace --all-features
 %{_userunitdir}/me.nexryai.keyvisor-agent.socket
 
 %changelog
+* Thu Dec 03 2026 nexryai <noreply@nexryai.me> - 0.1.3-1
+- Default new keys to ECDSA P-384 when the TPM supports it
+
 * Wed Oct 07 2026 nexryai <noreply@nexryai.me> - 0.1.2-1
 - Add TPM-backed ECDSA NIST P-384 keys and algorithm selection
 
