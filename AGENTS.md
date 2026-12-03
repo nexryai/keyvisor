@@ -449,7 +449,10 @@ export SSH_AUTH_SOCK="$XDG_RUNTIME_DIR/keyvisor/agent.sock"
 
 ### P-384 algorithm selection (Issue #2)
 
-- [x] expose `--algorithm ecdsa-p256|ecdsa-p384`, retaining P-256 by default;
+- [x] expose `--algorithm auto|ecdsa-p256|ecdsa-p384`; `auto` (the default)
+  selects P-384 when the TPM advertises both the curve and SHA-384, otherwise
+  P-256, and fails closed if neither is available. Explicit choices never fall
+  back. Selection happens before any PIN is read;
 - [x] preserve P-256 record tag 1 and assign P-384 tag 2 without migration;
 - [x] validate the recorded curve and ECDSA hash before loading TPM objects;
 - [x] use SHA-384 and 48-byte coordinates/scalars for P-384;

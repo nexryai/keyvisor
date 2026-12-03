@@ -429,7 +429,8 @@ fn manages_configuration_and_tpm_keys_without_a_gui() {
 
     let shown = environment.output(&["key", "show", &id]);
     assert!(shown.status.success());
-    assert!(String::from_utf8_lossy(&shown.stdout).contains("Public key: ecdsa-sha2-nistp256 "));
+    // swtpm supports P-384, so the automatic default must select it.
+    assert!(String::from_utf8_lossy(&shown.stdout).contains("Public key: ecdsa-sha2-nistp384 "));
 
     let deleted = environment.output(&["key", "delete", &id, "--yes"]);
     assert!(deleted.status.success());
@@ -448,6 +449,7 @@ fn manages_configuration_and_tpm_keys_without_a_gui() {
 fn selects_key_algorithm_and_rejects_unknown_algorithms() {
     let environment = TestEnvironment::start();
     for (choice, ssh_type) in [
+        ("auto", "ecdsa-sha2-nistp384"),
         ("ecdsa-p256", "ecdsa-sha2-nistp256"),
         ("ecdsa-p384", "ecdsa-sha2-nistp384"),
     ] {

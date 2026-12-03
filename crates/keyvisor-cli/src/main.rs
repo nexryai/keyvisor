@@ -83,7 +83,7 @@ fn print_help() {
     println!(
         "Keyvisor — TPM-backed SSH key management\n\n\
 Usage:\n  \
-  keyvisor key create --name NAME --authorization none|pin [--algorithm ecdsa-p256|ecdsa-p384] [--yes] [--terminal|--pinentry|--pin-stdin]\n  \
+  keyvisor key create --name NAME --authorization none|pin [--algorithm auto|ecdsa-p256|ecdsa-p384] [--yes] [--terminal|--pinentry|--pin-stdin]\n  \
   keyvisor key list [--format human|tsv]\n  \
   keyvisor key show ID\n  \
   keyvisor key delete ID [--yes]\n  \
@@ -110,7 +110,8 @@ fn run_key(arguments: &[OsString]) -> Result<(), String> {
 fn create_key(arguments: &[OsString]) -> Result<(), String> {
     let mut name = None;
     let mut policy = None;
-    let mut algorithm = KeyAlgorithm::EcdsaNistP256;
+    // `None` selects the strongest algorithm the TPM supports at creation.
+    let mut algorithm = None;
     let mut confirmed = false;
     let mut secret_input = SecretInput::Auto;
     let mut index = 0;
@@ -126,11 +127,12 @@ fn create_key(arguments: &[OsString]) -> Result<(), String> {
             }
             Some("--algorithm") if index + 1 < arguments.len() => {
                 algorithm = match arguments[index + 1].to_str() {
-                    Some("ecdsa-p256") => KeyAlgorithm::EcdsaNistP256,
-                    Some("ecdsa-p384") => KeyAlgorithm::EcdsaNistP384,
+                    Some("auto") => None,
+                    Some("ecdsa-p256") => Some(KeyAlgorithm::EcdsaNistP256),
+                    Some("ecdsa-p384") => Some(KeyAlgorithm::EcdsaNistP384),
                     _ => {
                         return Err(String::from(
-                            "algorithm must be `ecdsa-p256` or `ecdsa-p384`",
+                            "algorithm must be `auto`, `ecdsa-p256`, or `ecdsa-p384`",
                         ));
                     }
                 };
@@ -180,6 +182,16 @@ fn create_key(arguments: &[OsString]) -> Result<(), String> {
         ));
     }
 
+    // Open the TPM and resolve the algorithm before prompting for a PIN so an
+    // unavailable TPM or unsupported curve fails before any secret is read.
+    let mut tpm =
+        EsapiTpm::connect_default().map_err(|error| format!("cannot open the TPM: {error}"))?;
+    let algorithm = match algorithm {
+        Some(algorithm) => algorithm,
+        None => tpm
+            .preferred_algorithm()
+            .map_err(|error| format!("cannot select a key algorithm: {error}"))?,
+    };
     let pin = if policy == KeyUsePolicy::TpmPin {
         read_new_pin(&name, secret_input)?
     } else {
@@ -189,8 +201,6 @@ fn create_key(arguments: &[OsString]) -> Result<(), String> {
         KeyUsePolicy::NoPin => TpmAuthorization::None,
         KeyUsePolicy::TpmPin => TpmAuthorization::Pin(&pin),
     };
-    let mut tpm =
-        EsapiTpm::connect_default().map_err(|error| format!("cannot open the TPM: {error}"))?;
     let (summary, object) = tpm
         .generate(&name, algorithm, authorization)
         .map_err(|error| format!("cannot generate the TPM key: {error}"))?;

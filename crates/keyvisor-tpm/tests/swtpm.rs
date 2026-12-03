@@ -115,6 +115,15 @@ fn generates_reloads_and_signs_p384_with_both_authorization_modes() {
     generation_and_authorization(KeyAlgorithm::EcdsaNistP384);
 }
 
+#[test]
+fn prefers_p384_when_the_tpm_supports_it() {
+    let swtpm = Swtpm::start();
+    let mut tpm = swtpm.connect();
+    assert_eq!(tpm.supports(KeyAlgorithm::EcdsaNistP256), Ok(true));
+    assert_eq!(tpm.supports(KeyAlgorithm::EcdsaNistP384), Ok(true));
+    assert_eq!(tpm.preferred_algorithm(), Ok(KeyAlgorithm::EcdsaNistP384));
+}
+
 fn generation_and_authorization(algorithm: KeyAlgorithm) {
     let swtpm = Swtpm::start();
     let mut tpm = swtpm.connect();

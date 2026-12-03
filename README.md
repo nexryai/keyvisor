@@ -82,8 +82,11 @@ are rate-limited by the TPM. In a GNOME session, Keyvisor opens the
 `pinentry-gnome3` dialog. In a terminal, it reads the PIN from `/dev/tty`
 without echoing it.
 
-Both commands print the new key ID. Use `--algorithm ecdsa-p384` if you need a
-P-384 key; the default is ECDSA P-256.
+Both commands print the new key ID. By default (`--algorithm auto`), Keyvisor
+creates an ECDSA P-384 key when your TPM supports it and falls back to ECDSA
+P-256 otherwise. Use `--algorithm ecdsa-p256` or `--algorithm ecdsa-p384` to
+choose explicitly; an explicit choice the TPM cannot satisfy fails instead of
+falling back. Existing keys are not changed.
 
 List your keys and display the public key for a key:
 

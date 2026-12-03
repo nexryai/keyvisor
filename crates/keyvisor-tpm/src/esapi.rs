@@ -6,8 +6,8 @@ use tss_esapi::{
     abstraction::cipher::Cipher,
     attributes::{ObjectAttributesBuilder, SessionAttributesBuilder},
     constants::{
-        CapabilityType, PropertyTag, SessionType, Tss2ResponseCodeKind,
-        tss::{TPM2_RH_NULL, TPM2_ST_HASHCHECK},
+        AlgorithmIdentifier, CapabilityType, PropertyTag, SessionType, Tss2ResponseCodeKind,
+        tss::{TPM2_ALG_SHA256, TPM2_ALG_SHA384, TPM2_RH_NULL, TPM2_ST_HASHCHECK},
     },
     handles::{KeyHandle, ObjectHandle, SessionHandle},
     interface_types::{
@@ -96,6 +96,65 @@ impl EsapiTpm {
             // avoids requiring raw-device ownership.
             .unwrap_or_else(|_| String::from(DEFAULT_TCTI));
         Self::connect(&tcti)
+    }
+
+    /// Reports whether this TPM advertises both the curve and the ECDSA hash
+    /// required by `algorithm`.
+    ///
+    /// This is a read-only capability query; it creates no objects and sends
+    /// no authorization values.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`TpmError`] if the capability query itself fails.
+    pub fn supports(&mut self, algorithm: KeyAlgorithm) -> Result<bool, TpmError> {
+        // Request the selected curve and hash directly so capability-list
+        // pagination cannot incorrectly report a supported value as missing.
+        let curve = ecc_curve(algorithm);
+        let (capabilities, _) = self
+            .context
+            .get_capability(CapabilityType::EccCurves, u32::from(u16::from(curve)), 1)
+            .map_err(map_tss_error)?;
+        let curve_supported = match capabilities {
+            CapabilityData::EccCurves(curves) => curves.contains(&curve.into()),
+            _ => return Err(TpmError::Transport),
+        };
+        if !curve_supported {
+            return Ok(false);
+        }
+
+        let hash = AlgorithmIdentifier::from(hash_algorithm(algorithm));
+        let (capabilities, _) = self
+            .context
+            .get_capability(
+                CapabilityType::Algorithms,
+                u32::from(hash_alg_id(algorithm)),
+                1,
+            )
+            .map_err(map_tss_error)?;
+        match capabilities {
+            CapabilityData::Algorithms(algorithms) => Ok(algorithms.find(hash).is_some()),
+            _ => Err(TpmError::Transport),
+        }
+    }
+
+    /// Selects the strongest key algorithm this TPM supports.
+    ///
+    /// P-384 is preferred for its higher security margin; P-256 remains the
+    /// fallback because it is mandatory for PC Client TPMs. A TPM that
+    /// supports neither fails closed rather than selecting anything weaker.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`TpmError`] if capabilities cannot be read or no supported
+    /// algorithm is available.
+    pub fn preferred_algorithm(&mut self) -> Result<KeyAlgorithm, TpmError> {
+        for algorithm in [KeyAlgorithm::EcdsaNistP384, KeyAlgorithm::EcdsaNistP256] {
+            if self.supports(algorithm)? {
+                return Ok(algorithm);
+            }
+        }
+        Err(TpmError::UnsupportedAlgorithm)
     }
 
     fn create_public(
@@ -198,20 +257,8 @@ impl TpmSigner for EsapiTpm {
         algorithm: KeyAlgorithm,
         authorization: TpmAuthorization<'_>,
     ) -> Result<(KeySummary, TpmObject), TpmError> {
-        // Request the selected curve directly so capability-list pagination
-        // cannot incorrectly report a supported curve as unavailable.
-        let (capabilities, _) = self
-            .context
-            .get_capability(
-                CapabilityType::EccCurves,
-                u32::from(u16::from(ecc_curve(algorithm))),
-                1,
-            )
-            .map_err(map_tss_error)?;
-        match capabilities {
-            CapabilityData::EccCurves(curves) if curves.contains(&ecc_curve(algorithm).into()) => {}
-            CapabilityData::EccCurves(_) => return Err(TpmError::UnsupportedAlgorithm),
-            _ => return Err(TpmError::Transport),
+        if !self.supports(algorithm)? {
+            return Err(TpmError::UnsupportedAlgorithm);
         }
         let (auth, use_policy) = authorization_value(authorization)?;
         let requested_public = Self::create_public(algorithm, use_policy)?;
@@ -345,6 +392,13 @@ impl TpmSigner for EsapiTpm {
                 PropertyTag::LockoutRecovery,
             )?,
         })
+    }
+}
+
+const fn hash_alg_id(algorithm: KeyAlgorithm) -> u16 {
+    match algorithm {
+        KeyAlgorithm::EcdsaNistP256 => TPM2_ALG_SHA256,
+        KeyAlgorithm::EcdsaNistP384 => TPM2_ALG_SHA384,
     }
 }
 
